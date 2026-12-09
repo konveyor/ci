@@ -241,6 +241,27 @@ runs:
         # taken by the hub API port-forward on the runner host, so 8082 is used here.
         port: 8082
 
+    - name: Create default maven settings (Maven Central mirror)
+      # Always on: every Java test resolves plugins/dependencies from Maven
+      # Central unless the default identity redirects it to the mirror.
+      # GitHub-hosted runners share egress IPs and get rate-limited (HTTP 429)
+      # by Maven Central (MTA-8723).
+      shell: bash
+      run: |
+        cat > "${{ runner.temp }}/default-settings.xml" <<'EOF'
+        <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 https://maven.apache.org/xsd/settings-1.0.0.xsd">
+          <mirrors>
+            <mirror>
+              <id>google-maven-central</id>
+              <mirrorOf>central</mirrorOf>
+              <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
+            </mirror>
+          </mirrors>
+        </settings>
+        EOF
+
     - name: Get Kind network gateway
       if: ${{ !fromJSON(inputs.skip_maven) }}
       shell: bash
@@ -257,7 +278,7 @@ runs:
       with:
         githubServer: false
         repositories: '[{"id": "tackle-testapp-public", "name": "Local tackle-testapp repo", "url": "http://${{ env.KIND_GATEWAY }}:8082"}]'
-        mirrors: '[{"id": "maven-default-http-blocker", "name": "disable http block", "mirrorOf": "tackle-testapp-public", "url": "http://${{ env.KIND_GATEWAY }}:8082", "blocked": false}]'
+        mirrors: '[{"id": "google-maven-central", "name": "Google Maven Central mirror", "mirrorOf": "central", "url": "https://maven-central.storage-download.googleapis.com/maven2/"}, {"id": "maven-default-http-blocker", "name": "disable http block", "mirrorOf": "tackle-testapp-public", "url": "http://${{ env.KIND_GATEWAY }}:8082", "blocked": false}]'
         path: "${{ runner.temp }}/settings.xml"
 
     - name: Create Hub target config
@@ -270,6 +291,7 @@ runs:
         printf '  url: http://localhost:8081\n' >> .koncur/config/target-tackle-hub.yaml
         printf '  username: admin\n' >> .koncur/config/target-tackle-hub.yaml
         printf '  password: %s\n' "$HUB_PASSWORD" >> .koncur/config/target-tackle-hub.yaml
+        printf '  defaultMavenSettings: "%s"\n' "${{ runner.temp }}/default-settings.xml" >> .koncur/config/target-tackle-hub.yaml
         if [ "${{ inputs.skip_maven }}" != "true" ]; then
           printf '  mavenSettings: "%s"\n' "${{ runner.temp }}/settings.xml" >> .koncur/config/target-tackle-hub.yaml
         fi
