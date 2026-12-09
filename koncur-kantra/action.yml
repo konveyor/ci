@@ -199,7 +199,7 @@ runs:
       with:
         githubServer: false
         repositories: '[{"id": "tackle-testapp-public", "name": "Local tackle-testapp repo", "url": "http://${{ env.NETWORK_GATEWAY }}:8085"}]'
-        mirrors: '[{"id": "maven-default-http-blocker", "name": "disable http block", "mirrorOf": "tackle-testapp-public", "url": "http://${{ env.NETWORK_GATEWAY }}:8085", "blocked": false}]'
+        mirrors: '[{"id": "google-maven-central", "name": "Google Maven Central mirror", "mirrorOf": "central", "url": "https://maven-central.storage-download.googleapis.com/maven2/"}, {"id": "maven-default-http-blocker", "name": "disable http block", "mirrorOf": "tackle-testapp-public", "url": "http://${{ env.NETWORK_GATEWAY }}:8085", "blocked": false}]'
         path: "${{ env.MAVEN_SETTINGS_PATH }}"
 
     - name: Create kantra config
