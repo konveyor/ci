@@ -34,7 +34,9 @@ jobs:
     env:
       GONOSUMCHECK: "*"
       GOFLAGS: "-mod=mod"
-      GOPROXY: direct
+      # Prefer the module proxy so a gopkg.in/VCS outage can't break the
+      # nightly; fall back to direct for modules absent from the proxy.
+      GOPROXY: https://proxy.golang.org,direct
     strategy:
       fail-fast: false
       matrix: 
