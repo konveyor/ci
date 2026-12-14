@@ -2,7 +2,7 @@ name: Run Koncur nightly (Release 0.10)
 
 on:
   schedule:
-    - cron: "15 3 * * *"
+    - cron: "25 3 * * *"
   workflow_dispatch:
 
 jobs:

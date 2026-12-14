@@ -63,6 +63,7 @@ inputs:
   cache-key-file:
     description: |
       This is going to be the file that will determine if there is a cache, based on its hash.
+      If the file does not exist in the repository, the Dockerfile (dockerfile_path) is hashed instead.
     type: string
     default: go.sum
     required: false
@@ -77,13 +78,36 @@ runs:
         repository: ${{ inputs.repo }}
         ref: ${{ inputs.ref }}
 
+    - name: Determine cache key
+      id: cache_key
+      shell: bash
+      run: |
+        CACHE_KEY_FILE="${{ inputs.cache-key-file }}"
+        if [ -f "$CACHE_KEY_FILE" ]; then
+          HASH="${{ hashFiles(inputs.cache-key-file) }}"
+        else
+          # Non-Go repositories (e.g. java-analyzer-bundle, kai) have no
+          # go.sum; hashFiles() of a missing file is empty, which degenerates
+          # the cache key to "<image>-" so the podman build cache never
+          # restores and every run re-executes all layers, re-downloading
+          # external artifacts (GitHub codeload archives, RPMs) each night.
+          # Fall back to the Dockerfile so the key is stable and layers
+          # persist across runs until the Dockerfile changes.
+          echo "::warning::cache-key-file '$CACHE_KEY_FILE' not found, using ${{ inputs.dockerfile_path }} hash instead" >&2
+          HASH="${{ hashFiles(inputs.dockerfile_path) }}"
+        fi
+        echo "hash=${HASH}" >> "$GITHUB_OUTPUT"
+
     - name: Setup podman build cache
       uses: actions/cache@v4
       with:
         path: /var/tmp/buildah-cache-1001
-        key: ${{ inputs.image_name }}-${{ hashFiles(inputs.cache-key-file) }}
+        key: ${{ inputs.image_name }}-${{ steps.cache_key.outputs.hash }}
+        # Prefix fallback so a changed hash (Dockerfile bump) still restores
+        # the previous layer store; buildah then re-uses unchanged layers and
+        # only re-executes changed instructions.
         restore-keys: |
-          ${{ inputs.image_name }}-${{ hashFiles(inputs.cache-key-file) }}
+          ${{ inputs.image_name }}-
 
     - name: Download base image artifact
       continue-on-error: true 
@@ -262,11 +286,37 @@ runs:
 
         echo "Building image: ${IMAGE_NAME}:${IMAGE_TAG} manifest list"
         echo "Build args: ${BUILD_ARGS}"
-        podman build  \
-          -t ${IMAGE_NAME}:${IMAGE_TAG} \
-          -f "${{ inputs.dockerfile_path }}" \
-          ${BUILD_ARGS:-} \
-          "${{ inputs.build_context }}"
+        # Image builds fetch artifacts from external services (GitHub codeload
+        # source archives, registries, Maven Central) that intermittently
+        # throttle the shared CI egress IPs (HTTP 429/unauthorized) and abort
+        # the whole nightly. Retry the build: cached layers make retries cheap,
+        # and the small jitter de-correlates concurrent jobs sharing an egress
+        # IP.
+        MAX_BUILD_ATTEMPTS=3
+        BUILD_OK=0
+        for attempt in $(seq 1 "$MAX_BUILD_ATTEMPTS"); do
+          echo "::group::podman build (attempt ${attempt}/${MAX_BUILD_ATTEMPTS})"
+          if podman build \
+            -t ${IMAGE_NAME}:${IMAGE_TAG} \
+            -f "${{ inputs.dockerfile_path }}" \
+            ${BUILD_ARGS:-} \
+            "${{ inputs.build_context }}"; then
+            BUILD_OK=1
+            echo "::endgroup::"
+            break
+          fi
+          echo "::endgroup::"
+          echo "podman build failed (attempt ${attempt}/${MAX_BUILD_ATTEMPTS})"
+          if [ "$attempt" -lt "$MAX_BUILD_ATTEMPTS" ]; then
+            DELAY=$((30 + RANDOM % 15))
+            echo "Retrying in ${DELAY}s..."
+            sleep "$DELAY"
+          fi
+        done
+        if [ "$BUILD_OK" -ne 1 ]; then
+          echo "::error::podman build failed after ${MAX_BUILD_ATTEMPTS} attempts"
+          exit 1
+        fi
         
         echo "Saving image to tar file..."
         TAR_FILE="image_artifact/${FILE_NAME}.tar"
