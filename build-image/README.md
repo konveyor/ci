@@ -6,6 +6,7 @@ A composite GitHub Action for building container images using Podman with built-
 
 - Builds container images using Podman
 - Automatic build caching using GitHub Actions cache
+- Retries the build (with a short jittered delay between attempts) to ride out transient external failures (e.g. GitHub codeload or registry throttling), reusing cached layers between attempts
 - Support for loading base images from artifacts
 - Saves built images as artifacts for use in subsequent jobs
 - Customizable build arguments and context
@@ -24,7 +25,7 @@ A composite GitHub Action for building container images using Podman with built-
 | `build_context` | Build context directory | No | `.` |
 | `checked_out` | If the repository is already checked out | No | `false` |
 | `build_args` | Build arguments to pass to podman build (e.g., "ARG1=value1 ARG2=value2") | No | `""` |
-| `cache-key-file` | File that will determine if there is a cache, based on its hash | No | `go.sum` |
+| `cache-key-file` | File that will determine if there is a cache, based on its hash. Falls back to hashing the Dockerfile if the file doesn't exist | No | `go.sum` |
 
 ## Outputs
 
@@ -346,7 +347,7 @@ jobs:
 - Artifact names are generated from the image name and tag with special characters replaced
 - The action uses Podman for building images, ensuring rootless container builds
 - Build cache is stored at `/var/tmp/buildah-cache-1001` and keyed by image name and cache file hash
-- **Cache Key File**: The `cache-key-file` input specifies which file's hash is used for cache invalidation. If the specified file doesn't exist in your repository, the cache key will not include a hash component, which may reduce cache effectiveness. Ensure you set `cache-key-file` to an appropriate dependency lock file for your project (e.g., `go.sum` for Go, `package-lock.json` for npm, `pom.xml` for Maven, `requirements.txt` for Python)
+- **Cache Key File**: The `cache-key-file` input specifies which file's hash is used for cache invalidation. If the specified file doesn't exist in your repository, the Dockerfile (`dockerfile_path`) is hashed instead, so non-Go repositories still get a stable cache key and their built layers (including downloads performed inside `RUN` steps) persist across runs until the Dockerfile changes. Prefer setting `cache-key-file` to a dependency lock file for your project (e.g., `go.sum` for Go, `package-lock.json` for npm, `pom.xml` for Maven, `requirements.txt` for Python)
 - **Image Name Restrictions**: Per OCI Distribution Specification:
   - `image_name`: Must not contain `:` or `@` characters. Maximum 255 characters.
   - `image_tag`: Must not contain `:`, `/`, or `@` characters. Cannot start with `.` or `-`. Maximum 128 characters.
